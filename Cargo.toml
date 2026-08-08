@@ -2,22 +2,18 @@
 name = "MatterEmbassy"
 version = "0.1.0"
 edition = "2024"
-# rust-version = "1.95"
 
 [profile.dev]
-# Rust debug is too slow.
-# For debug builds always builds with some optimization
 opt-level = "s"
 
 [profile.release]
-codegen-units = 1 # LLVM can perform better optimizations using a single thread
+codegen-units = 1
 debug = 2
 debug-assertions = false
 opt-level = "s"
 overflow-checks = false
 
 [features]
-# No default features for crate foo
 default = ["esp32", "esp32c6"]
 esp32 = []
 esp32c6 = []
@@ -35,7 +31,6 @@ esp-radio = { git = "https://github.com/esp-rs/esp-hal"  , rev = "10e48dd74837ba
 esp-storage = { git = "https://github.com/esp-rs/esp-hal" , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
 esp-bootloader-esp-idf = { git = "https://github.com/esp-rs/esp-hal" , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
 esp-metadata-generated = { git = "https://github.com/esp-rs/esp-hal"  , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
-# esp32c6 = { git = "https://github.com/esp-rs/esp-hal/esp32c6" }
 
 [dependencies]
 esp-sync = { version="0.2.1", features = ["esp32c6"]}

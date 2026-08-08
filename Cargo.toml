@@ -1,0 +1,61 @@
+[package]
+name = "MatterEmbassy"
+version = "0.1.0"
+edition = "2024"
+# rust-version = "1.95"
+
+[profile.dev]
+# Rust debug is too slow.
+# For debug builds always builds with some optimization
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1 # LLVM can perform better optimizations using a single thread
+debug = 2
+debug-assertions = false
+opt-level = "s"
+overflow-checks = false
+
+[features]
+# No default features for crate foo
+default = ["esp32", "esp32c6"]
+esp32 = []
+esp32c6 = []
+
+[patch.crates-io]
+mbedtls-rs-sys = { git = "https://github.com/esp-rs/mbedtls-rs" }
+openthread = { git = "https://github.com/esp-rs/openthread" }
+openthread-sys = { git = "https://github.com/esp-rs/openthread" }
+esp-hal = { git = "https://github.com/esp-rs/esp-hal" , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+esp-rtos = { git = "https://github.com/esp-rs/esp-hal" , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+esp-alloc = { git = "https://github.com/esp-rs/esp-hal" , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+esp-backtrace = { git = "https://github.com/esp-rs/esp-hal" , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+esp-println = { git = "https://github.com/esp-rs/esp-hal",  rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+esp-radio = { git = "https://github.com/esp-rs/esp-hal"  , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+esp-storage = { git = "https://github.com/esp-rs/esp-hal" , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+esp-bootloader-esp-idf = { git = "https://github.com/esp-rs/esp-hal" , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+esp-metadata-generated = { git = "https://github.com/esp-rs/esp-hal"  , rev = "10e48dd74837bae4be663a7d1825d12875363727" }
+# esp32c6 = { git = "https://github.com/esp-rs/esp-hal/esp32c6" }
+
+[dependencies]
+esp-sync = { version="0.2.1", features = ["esp32c6"]}
+# esp-phy = { version = "0.2.0", features = ["esp32c6"] }
+log = "0.4"
+embassy-executor = "0.10"
+embassy-embedded-hal = "0.6"
+esp-backtrace = { version = "0.19", features = ["panic-handler", "println", "esp32c6" ] }
+esp-hal = { version = "~1.1", features = ["log-04", "unstable", "exception-handler", "esp32c6"] }
+esp-rtos = { version = "0.3", features = ["esp-radio", "embassy", "esp32c6"] }
+esp-alloc = { version = "0.10" }
+esp-println = { version = "0.17", features = ["log-04", "esp32c6"] }
+esp-radio = { version = "0.18", features = ["ble", "log-04", "unstable", "esp32c6"] }
+esp-storage = { version = "0.9", features = ["esp32c6"] }
+esp-bootloader-esp-idf = { version = "0.5", features = ["log-04", "esp32c6"] }
+esp-metadata-generated = "0.4"
+rs-matter-embassy = { git="https://github.com/sysgrok/rs-matter-embassy.git", version = "0.1", features = ["esp", "log", "mbedtls", "embassy-net"] }
+tinyrlibc = { version = "0.5", default-features = false, features = ["memchr", "utoa", "strtoul"] }
+embassy-futures = "0.1"
+embassy-time = "0.5"
+embassy-sync = "0.8"
+static_cell = "2"
+portable-atomic = "1"

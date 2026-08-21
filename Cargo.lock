@@ -23,6 +23,7 @@ dependencies = [
  "esp-sync 0.2.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "log",
  "portable-atomic",
+ "rs-matter",
  "rs-matter-embassy",
  "static_cell",
  "tinyrlibc",

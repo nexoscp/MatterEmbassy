@@ -58,3 +58,4 @@ embassy-time = "0.5"
 embassy-sync = "0.8"
 static_cell = "2"
 portable-atomic = "1"
+rs-matter = { version = "0.3", default-features = false }

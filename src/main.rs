@@ -28,16 +28,16 @@ use log::info;
 
 use rs_matter_embassy::matter::crypto::{default_crypto, Crypto};
 use rs_matter_embassy::matter::dm::clusters::app::on_off::test::TestOnOffDeviceLogic;
-use rs_matter_embassy::matter::dm::clusters::app::on_off::{self, OnOffHandler, OnOffHooks};
+use rs_matter_embassy::matter::dm::clusters::app::on_off::{self, EffectVariantEnum, Feature, OnOffHandler, OnOffHooks, StartUpOnOffEnum};
 use rs_matter_embassy::matter::dm::clusters::desc::{self, ClusterHandler as _ };
 use rs_matter_embassy::matter::dm::devices::test::{
     DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_COMM, TEST_DEV_DET,
 };
 use rs_matter_embassy::matter::dm::devices::DEV_TYPE_ON_OFF_LIGHT;
-use rs_matter_embassy::matter::dm::{Async, Dataver, EmptyHandler, Endpoint, EpClMatcher, Node};
+use rs_matter_embassy::matter::dm::{Async, Cluster, Dataver, EmptyHandler, Endpoint, EpClMatcher, Node};
 use rs_matter_embassy::matter::persist::DummyKvBlobStore;
 use rs_matter_embassy::matter::utils::init::InitMaybeUninit;
-use rs_matter_embassy::matter::{clusters, devices};
+use rs_matter_embassy::matter::{clusters, devices, with};
 use rs_matter_embassy::stack::rand::reseeding_csprng;
 use rs_matter_embassy::wireless::esp::EspWifiDriver;
 use rs_matter_embassy::wireless::{EmbassyWifi, EmbassyWifiMatterStack};
@@ -49,6 +49,11 @@ use esp_hal::{
     clock::CpuClock,
     gpio::{Level, Output, OutputConfig},
 };
+use rs_matter_embassy::matter::error::Error;
+use rs_matter_embassy::matter::tlv::Nullable;
+use rs_matter::dm::clusters::decl::on_off as on_off_cluster;
+use rs_matter::utils::cell::RefCell;
+use rs_matter::utils::sync::blocking::Mutex;
 
 extern crate alloc;
 
@@ -110,7 +115,6 @@ async fn main(_s: Spawner) {
     );
 
     let mut led = Output::new(peripherals.GPIO15, Level::Low, OutputConfig::default());
-    led.set_low();
     // Allocate the Matter stack.
     // For MCUs, it is best to allocate it statically, so as to avoid program stack blowups (its memory footprint is ~ 35 to 50KB).
     // It is also (currently) a mandatory requirement when the wireless stack variation is used.
@@ -132,7 +136,7 @@ async fn main(_s: Spawner) {
     let on_off = on_off::OnOffHandler::new_standalone(
         Dataver::new_rand(&mut weak_rand),
         LIGHT_ENDPOINT_ID,
-        TestOnOffDeviceLogic::new(true),
+        LED::new(led),
     );
 
     // Chain our endpoint clusters
@@ -141,7 +145,7 @@ async fn main(_s: Spawner) {
         .chain(
             EpClMatcher::new(
                 Some(LIGHT_ENDPOINT_ID),
-                Some(TestOnOffDeviceLogic::CLUSTER.id),
+                Some(LED::CLUSTER.id),
             ),
             on_off::HandlerAsyncAdaptor(&on_off),
         )
@@ -182,7 +186,6 @@ async fn main(_s: Spawner) {
         (),
     ));
 
-    led.set_high();
     // Run Matter
     matter.await.unwrap();
 }
@@ -201,11 +204,75 @@ const NODE: Node = Node {
             clusters!(desc::DescHandler::CLUSTER, TestOnOffDeviceLogic::CLUSTER),
 
         ),
-    /*    Endpoint::new(
-            LIGHT_ENDPOINT_ID,
-            devices!(DEV_TYPE_ON_OFF_LIGHT),
-            clusters!(desc::DescHandler::CLUSTER, OnOffHandler::new()),
-
-        ),*/
     ],
 };
+struct LEDState<'d> {
+    state : Output<'d>,
+    start_up_on_off: Option<StartUpOnOffEnum>,
+}
+
+impl <'d> LEDState<'d> {
+    const fn new(pin: Output<'d>) -> Self {
+        Self {
+            state: pin,
+            start_up_on_off: None,
+        }
+    }
+}
+struct LED<'d> {
+    state: Mutex<RefCell<LEDState<'d>>>
+}
+
+impl <'d> LED<'d> {
+    pub const fn new(pin: Output<'d>) -> Self {
+        Self {
+            state: Mutex::new(RefCell::new(LEDState::new(pin))),
+        }
+    }
+}
+impl <'d> OnOffHooks for LED<'d> {
+    const CLUSTER: Cluster<'static> = on_off_cluster::FULL_CLUSTER
+        .with_revision(6)
+        .with_features(Feature::LIGHTING.bits())
+        .with_attrs(with!(
+                required;
+                on_off_cluster::AttributeId::OnOff
+                    | on_off_cluster::AttributeId::GlobalSceneControl
+                    | on_off_cluster::AttributeId::OnTime
+                    | on_off_cluster::AttributeId::OffWaitTime
+                    | on_off_cluster::AttributeId::StartUpOnOff
+            ))
+        .with_cmds(with!(
+                on_off_cluster::CommandId::Off
+                    | on_off_cluster::CommandId::On
+                    | on_off_cluster::CommandId::Toggle
+                    | on_off_cluster::CommandId::OffWithEffect
+                    | on_off_cluster::CommandId::OnWithRecallGlobalScene
+                    | on_off_cluster::CommandId::OnWithTimedOff
+            ));
+
+    fn on_off(&self) -> bool {
+        self.state.lock(|state| {state.borrow().state.is_set_low()})
+    }
+
+    fn set_on_off(&self, on: bool) {
+        self.state.lock(|state| state.borrow_mut().state.set_level(Level::from(on)));
+    }
+
+    fn start_up_on_off(&self) -> Nullable<StartUpOnOffEnum> {
+        match self.state.lock(|state| state.borrow().start_up_on_off) {
+            Some(value) => Nullable::some(value),
+            None => Nullable::none(),
+        }
+    }
+
+    fn set_start_up_on_off(&self, value: Nullable<StartUpOnOffEnum>) -> Result<(), Error> {
+        self.state
+            .lock(|state| state.borrow_mut().start_up_on_off = value.into_option());
+        Ok(())
+    }
+
+    async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {
+        // nop
+    }
+}

@@ -3741,7 +3741,7 @@ dependencies = [
 [[package]]
 name = "rs-matter-embassy"
 version = "0.1.0"
-source = "git+https://github.com/sysgrok/rs-matter-embassy.git?branch=master#7d11ee61eb750a46fe4dca912315780775fe703d"
+source = "git+https://github.com/sysgrok/rs-matter-embassy.git?rev=7d11ee61#7d11ee61eb750a46fe4dca912315780775fe703d"
 dependencies = [
  "bt-hci 0.9.0",
  "cfg-if",

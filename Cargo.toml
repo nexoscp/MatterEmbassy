@@ -51,7 +51,7 @@ esp-radio = { version = "1.0.0-beta.0", features = ["esp32c6", "ble", "log-04", 
 esp-storage = { version = "0.9", features = ["embedded-storage", "esp32c6"] }
 esp-bootloader-esp-idf = { version = "0.5", features = ["log-04", "esp32c6"] }
 esp-metadata-generated = "0.4"
-rs-matter-embassy = { git="https://github.com/sysgrok/rs-matter-embassy.git", rev="7d11ee61", features = ["esp", "log", "mbedtls", "embassy-net"] } # rev 7d11ee61 branch = "master"
+rs-matter-embassy = { git="https://github.com/sysgrok/rs-matter-embassy.git", rev="7d11ee61", features = ["esp", "log", "mbedtls", "openthread"] } # "embassy-net" rev 7d11ee61 branch = "master"
 tinyrlibc = { version = "0.5", default-features = false, features = ["memchr", "utoa", "strtoul"] }
 embassy-futures = "0.1"
 embassy-time = "0.5"

@@ -1,15 +1,4 @@
-//! An example utilizing the `EmbassyWifiMatterStack` struct.
-//!
-//! As the name suggests, this Matter stack assembly uses Wifi as the main transport,
-//! and thus BLE for commissioning.
-//!
-//! If you want to use Ethernet, utilize `EmbassyEthMatterStack` instead.
-//! If you want to use non-concurrent commissioning, call `run` instead of `run_coex`
-//! and provision a higher `BUMP_SIZE` because the non-concurrent commissioning has slightly higher
-//! memory requirements on the futures' sizes.
-//! (Note: Alexa does not work (yet) with non-concurrent commissioning.)
-//!
-//! The example implements a fictitious Light device (an On-Off Matter cluster).
+
 #![no_std]
 #![no_main]
 #![recursion_limit = "256"]
@@ -26,7 +15,7 @@ use esp_metadata_generated::memory_range;
 
 use log::info;
 
-use rs_matter_embassy::matter::crypto::{default_crypto, Crypto};
+use rs_matter_embassy::matter::crypto::{default_crypto, Crypto, RngCore};
 use rs_matter_embassy::matter::dm::clusters::app::on_off::test::TestOnOffDeviceLogic;
 use rs_matter_embassy::matter::dm::clusters::app::on_off::{self, EffectVariantEnum, Feature, OnOffHandler, OnOffHooks, StartUpOnOffEnum};
 use rs_matter_embassy::matter::dm::clusters::desc::{self, ClusterHandler as _ };
@@ -37,10 +26,13 @@ use rs_matter_embassy::matter::dm::devices::DEV_TYPE_ON_OFF_LIGHT;
 use rs_matter_embassy::matter::dm::{Async, Cluster, Dataver, EmptyHandler, Endpoint, EpClMatcher, Node};
 use rs_matter_embassy::matter::persist::DummyKvBlobStore;
 use rs_matter_embassy::matter::utils::init::InitMaybeUninit;
-use rs_matter_embassy::matter::{clusters, devices, with};
+use rs_matter_embassy::matter::{clusters, devices, with, BasicCommData};
 use rs_matter_embassy::stack::rand::reseeding_csprng;
-use rs_matter_embassy::wireless::esp::EspWifiDriver;
-use rs_matter_embassy::wireless::{EmbassyWifi, EmbassyWifiMatterStack};
+//use rs_matter_embassy::wireless::esp::EspWifiDriver;
+//use rs_matter_embassy::wireless::{EmbassyWifi, EmbassyWifiMatterStack};
+use rs_matter_embassy::wireless::esp::EspThreadDriver;
+use rs_matter_embassy::wireless::{EmbassyThread, EmbassyThreadMatterStack};
+
 
 use tinyrlibc as _;
 
@@ -49,6 +41,7 @@ use esp_hal::{
     clock::CpuClock,
     gpio::{Level, Output, OutputConfig},
 };
+use rs_matter::dm::clusters::basic_info::BasicInfoConfig;
 use rs_matter_embassy::matter::error::Error;
 use rs_matter_embassy::matter::tlv::Nullable;
 use rs_matter::dm::clusters::decl::on_off as on_off_cluster;
@@ -59,16 +52,10 @@ extern crate alloc;
 
 macro_rules! mk_static {
     ($t:ty) => {{
-        #[cfg(not(feature = "esp32"))]
-        {
-            static STATIC_CELL: static_cell::StaticCell<$t> = static_cell::StaticCell::new();
-            STATIC_CELL.uninit()
-        }
-        #[cfg(feature = "esp32")]
-        alloc::boxed::Box::leak(alloc::boxed::Box::<$t>::new_uninit())
+        static STATIC_CELL: static_cell::StaticCell<$t> = static_cell::StaticCell::new();
+        STATIC_CELL.uninit()
     }};
 }
-
 /// The amount of memory for allocating all `rs-matter-stack` futures created during
 /// the execution of the `run*` methods.
 /// This does NOT include the rest of the Matter stack.
@@ -79,14 +66,14 @@ macro_rules! mk_static {
 ///
 /// If - for your platform - this size is not enough, increase it until
 /// the program runs without panics during the stack initialization.
-const BUMP_SIZE: usize = 30000;
+const BUMP_SIZE: usize = 25000;
 
 /// Heap strictly necessary only for Wifi+BLE and for the only Matter dependency which needs (~4KB) alloc - `x509`
 #[cfg(not(feature = "esp32"))]
 const HEAP_SIZE: usize = 100 * 1024;
 /// On the esp32, we allocate the Matter Stack from heap as well, due to the non-contiguous memory regions on that chip
 #[cfg(feature = "esp32")]
-const HEAP_SIZE: usize = 256 * 1024;
+const HEAP_SIZE: usize = (256+24) * 1024;
 
 const RECLAIMED_RAM: usize =
     memory_range!("DRAM2_UNINIT").end - memory_range!("DRAM2_UNINIT").start;
@@ -104,7 +91,8 @@ async fn main(_s: Spawner) {
 
     // Necessary `esp-hal` and `esp-wifi` initialization boilerplate
 
-    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+   // let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    let peripherals = esp_hal::init(esp_hal::Config::default());
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(
@@ -113,15 +101,6 @@ async fn main(_s: Spawner) {
         esp_hal::interrupt::software::SoftwareInterruptControl::new(peripherals.SW_INTERRUPT)
             .software_interrupt0,
     );
-
-    let mut led = Output::new(peripherals.GPIO15, Level::Low, OutputConfig::default());
-    // Allocate the Matter stack.
-    // For MCUs, it is best to allocate it statically, so as to avoid program stack blowups (its memory footprint is ~ 35 to 50KB).
-    // It is also (currently) a mandatory requirement when the wireless stack variation is used.
-    let stack = mk_static!(EmbassyWifiMatterStack::<BUMP_SIZE, ()>).init_with(
-        EmbassyWifiMatterStack::init(&TEST_DEV_DET, TEST_DEV_COMM, &TEST_DEV_ATT),
-    );
-
     // Create the crypto provider, using the `esp-hal` TRNG/ADC1 as the source of randomness for a reseeding CSPRNG.
     let _trng_source = esp_hal::rng::TrngSource::new(peripherals.RNG, peripherals.ADC1);
     let crypto = default_crypto(
@@ -130,6 +109,26 @@ async fn main(_s: Spawner) {
     );
 
     let mut weak_rand = crypto.weak_rand().unwrap();
+
+    // in case there are left-overs from our previous registrations in Thread SRP
+    let discriminator = (weak_rand.next_u32() & 0xfff) as u16;
+
+    let led = Output::new(peripherals.GPIO15, Level::Low, OutputConfig::default());
+    // Allocate the Matter stack.
+    // For MCUs, it is best to allocate it statically, so as to avoid program stack blowups (its memory footprint is ~ 35 to 50KB).
+    // It is also (currently) a mandatory requirement when the wireless stack variation is used.
+    let stack = mk_static!(EmbassyThreadMatterStack::<BUMP_SIZE, ()>).init_with(
+        EmbassyThreadMatterStack::init(
+            &TEST_BASIC_INFO,
+            BasicCommData {
+                password: TEST_DEV_COMM.password,
+                discriminator,
+            },
+            &TEST_DEV_ATT,
+        ),
+    );
+
+
 
     // Our "light" on-off cluster.
     // It will toggle the light state every 5 seconds
@@ -160,35 +159,49 @@ async fn main(_s: Spawner) {
     // `SeqMapKvBlobStore` saves to a user-supplied NOR Flash region
     // However, for this demo and for simplicity, we use a dummy KV BLOB store that does nothing
     let mut store = DummyKvBlobStore;
+    info!("{}", esp_alloc::HEAP.stats());
     stack.startup(&crypto, &mut store).await.unwrap();
-
+    info!("{}", esp_alloc::HEAP.stats());
     let kv = stack.matter().kv(store);
+
+    let mut ieee_eui64 = [0; 8];
+    weak_rand.fill_bytes(&mut ieee_eui64);
 
     // Run the Matter stack with our handler
     // Using `pin!` is completely optional, but reduces the size of the final future
     //
     // This step can be repeated in that the stack can be stopped and started multiple times, as needed.
-    let matter = pin!(stack.run_coex(
+    let matter = pin!(stack.run(
         // The Matter stack needs to instantiate an `embassy-net` `Driver` and `Controller`
-        EmbassyWifi::new(
-            EspWifiDriver::new(peripherals.WIFI, peripherals.BT),
-            weak_rand,
-            true, // Use a random BLE address
+        EmbassyThread::new(
+            EspThreadDriver::new(peripherals.IEEE802154, peripherals.BT),
+           crypto.rand().unwrap(),
+            ieee_eui64,
+            &kv,
             stack,
+            true, // Use a random BLE address
         ),
         // The crypto provider
         &crypto,
         // Our `AsyncHandler` + `AsyncMetadata` impl
         (NODE, handler),
         // The Matter stack needs a blob store to store its state
-        kv,
+        &kv,
         // No user future to run
         (),
     ));
 
+    info!("{}", esp_alloc::HEAP.stats());
     // Run Matter
     matter.await.unwrap();
 }
+
+/// Basic info about our device
+/// Both the matter stack as well as out mDNS-to-SRP bridge need this, hence extracted out
+const TEST_BASIC_INFO: BasicInfoConfig = BasicInfoConfig {
+    sai: Some(500),
+    ..TEST_DEV_DET
+};
 
 /// Endpoint 0 (the root endpoint) always runs
 /// the hidden Matter system clusters, so we pick ID=1
@@ -197,7 +210,7 @@ const LIGHT_ENDPOINT_ID: u16 = 1;
 /// The Matter Light device Node
 const NODE: Node = Node {
     endpoints: &[
-        EmbassyWifiMatterStack::<0, ()>::root_endpoint(),
+        EmbassyThreadMatterStack::<0, ()>::root_endpoint(),
         Endpoint::new(
             LIGHT_ENDPOINT_ID,
             devices!(DEV_TYPE_ON_OFF_LIGHT),
